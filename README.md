@@ -14,6 +14,13 @@ You keep the model and the tools. Aegis returns **allow**, **redact**, or **bloc
 
 Same process as your agent. Run `inspect_user_input()` before the model; run `inspect_tool_call()` before executing tools; run `inspect_tool_output()` on results before they return to the LLM. Use `sanitized_user_text` / `sanitized_arguments` / `sanitized_output` when policy redacts.
 
+<p align="center">
+  <img src="docs/assets/agent-aegis-flow.gif" alt="Agent Aegis runtime security architecture flow" width="680" />
+</p>
+
+<details>
+<summary>Mermaid diagram</summary>
+
 ```mermaid
 flowchart LR
   subgraph Trust["Your application boundary"]
@@ -34,6 +41,8 @@ flowchart LR
 
   style G fill:#e8f4ea,stroke:#2d6a4f,stroke-width:2px
 ```
+
+</details>
 
 Module map and audit behavior: [docs/project-layout.md](docs/project-layout.md). Sensitive-data (Phase 1): [docs/sanitization-phase1-problem.md](docs/sanitization-phase1-problem.md). Threat model: [docs/threat-model.md](docs/threat-model.md).
 
