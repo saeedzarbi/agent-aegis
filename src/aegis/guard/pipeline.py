@@ -202,16 +202,21 @@ class GuardPipeline:
         threshold = self._block_from if block_from is None else block_from
         if not signals:
             return GuardVerdict.ALLOW
-        high_or_above = [
-            s for s in signals if _LEVEL_ORDER[s.level] >= _LEVEL_ORDER[ThreatLevel.HIGH]
-        ]
-        if any(s.rule_id == "blocked_arg_key" for s in signals) and not high_or_above:
-            return GuardVerdict.REDACT
-        if any(s.rule_id == "output_truncated" for s in signals) and not high_or_above:
-            return GuardVerdict.REDACT
         max_level = max(_LEVEL_ORDER[s.level] for s in signals)
         if max_level >= _LEVEL_ORDER[ThreatLevel.CRITICAL]:
             return GuardVerdict.BLOCK
+
+        # REDACT helpers must not hide a block-worthy non-redact signal.
+        redact_rules = frozenset({"blocked_arg_key", "output_truncated"})
+        non_redact = [s for s in signals if s.rule_id not in redact_rules]
+        if non_redact:
+            non_redact_max = max(_LEVEL_ORDER[s.level] for s in non_redact)
+            if non_redact_max >= threshold:
+                return GuardVerdict.BLOCK
+
+        if any(s.rule_id in redact_rules for s in signals):
+            return GuardVerdict.REDACT
+
         if max_level >= threshold:
             return GuardVerdict.BLOCK
         return GuardVerdict.ALLOW

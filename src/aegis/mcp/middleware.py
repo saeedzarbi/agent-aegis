@@ -112,14 +112,12 @@ class AegisMCPGuard:
                 user_message=user_message,
             )
         except ValueError as exc:
-            decision = GuardDecision(verdict=GuardVerdict.BLOCK, signals=[])
-            if self.raise_on_block:
-                raise AegisBlockedError(
-                    f"Malformed MCP tools/call payload: {exc}",
-                    decision_id=decision.decision_id,
-                    tool_name=str(payload.get("name")) if isinstance(payload, dict) else None,
-                ) from exc
-            return decision
+            return self._block_malformed(
+                payload,
+                exc,
+                session_id=session_id or self.session_id,
+                tenant_id=tenant_id or self.tenant_id,
+            )
 
         schema = input_schema or self.tool_schemas.get(request.tool_name)
         if self.validate_schemas and schema is not None:
@@ -135,6 +133,46 @@ class AegisMCPGuard:
                 verdict=decision.verdict,
                 tool_name=request.tool_name,
             )
+        return decision
+
+    def _block_malformed(
+        self,
+        payload: Any,
+        exc: ValueError,
+        *,
+        session_id: str,
+        tenant_id: str,
+    ) -> GuardDecision:
+        tool_name = (
+            str(payload.get("name"))
+            if isinstance(payload, dict) and payload.get("name") is not None
+            else None
+        )
+        signals = [
+            ThreatSignal(
+                rule_id="mcp_malformed_payload",
+                level=ThreatLevel.HIGH,
+                message=str(exc),
+            )
+        ]
+        decision = GuardDecision(verdict=GuardVerdict.BLOCK, signals=signals)
+        self.pipeline.audit.append(
+            AuditEventType.TOOL_DECISION,
+            session_id,
+            tenant_id,
+            {
+                "tool": tool_name or "",
+                "verdict": decision.verdict,
+                "decision_id": decision.decision_id,
+                "signals": [s.model_dump() for s in signals],
+            },
+        )
+        if self.raise_on_block:
+            raise AegisBlockedError(
+                f"Malformed MCP tools/call payload: {exc}",
+                decision_id=decision.decision_id,
+                tool_name=tool_name,
+            ) from exc
         return decision
 
     def _block_schema(self, request: ToolCallRequest, issue: str) -> GuardDecision:
@@ -422,11 +460,14 @@ def _wants_kwargs(handler: Callable[..., Any]) -> bool:
 def _maybe_wrap_content(sanitized: Any, original: Any) -> Any:
     if sanitized is None:
         return original
+    # Already an MCP-shaped result (e.g. mixed text/resource after scan) — keep it.
+    if isinstance(sanitized, dict) and "content" in sanitized:
+        return sanitized
     if isinstance(original, dict) and "content" in original and isinstance(sanitized, str):
         return {
             **original,
             "content": [{"type": "text", "text": sanitized}],
-            "isError": False,
+            "isError": original.get("isError", False),
         }
     return sanitized
 

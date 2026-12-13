@@ -114,16 +114,17 @@ def _tool_name(tool: dict[str, Any]) -> str:
 
 
 def _unwrap_mcp_content(content: Any) -> Any:
-    """Prefer plain text when MCP returns ``{"content": [{"type":"text","text":...}]}``."""
+    """Prefer plain text when every MCP content block is ``type: text``.
+
+    Mixed payloads (text + resource/image/etc.) keep the full structure so
+    downstream scanners can recurse into non-text blocks.
+    """
     if not isinstance(content, dict):
         return content
-    if "content" in content and isinstance(content["content"], list):
-        texts = [
-            part.get("text", "")
-            for part in content["content"]
-            if isinstance(part, dict) and part.get("type") == "text"
-        ]
-        if texts:
+    parts = content.get("content")
+    if isinstance(parts, list) and parts:
+        if all(isinstance(part, dict) and part.get("type") == "text" for part in parts):
+            texts = [part.get("text", "") for part in parts]
             return "\n".join(texts) if len(texts) > 1 else texts[0]
     return content
 
@@ -149,6 +150,7 @@ def _validate_node(value: Any, schema: dict[str, Any], *, path: str) -> None:
                 )
             elif isinstance(additional, dict):
                 _validate_node(child, additional, path=f"{path}.{key}")
+        _check_enum(value, schema, path=path)
         return
 
     if schema_type == "array":
@@ -158,29 +160,39 @@ def _validate_node(value: Any, schema: dict[str, Any], *, path: str) -> None:
         if isinstance(item_schema, dict):
             for i, item in enumerate(value):
                 _validate_node(item, item_schema, path=f"{path}[{i}]")
+        _check_enum(value, schema, path=path)
         return
 
     if schema_type == "string":
         if not isinstance(value, str):
             raise SchemaValidationError(f"{path}: expected string", path=path)
+        _check_enum(value, schema, path=path)
         return
     if schema_type == "integer":
         if not isinstance(value, int) or isinstance(value, bool):
             raise SchemaValidationError(f"{path}: expected integer", path=path)
+        _check_enum(value, schema, path=path)
         return
     if schema_type == "number":
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             raise SchemaValidationError(f"{path}: expected number", path=path)
+        _check_enum(value, schema, path=path)
         return
     if schema_type == "boolean":
         if not isinstance(value, bool):
             raise SchemaValidationError(f"{path}: expected boolean", path=path)
+        _check_enum(value, schema, path=path)
         return
     if schema_type == "null":
         if value is not None:
             raise SchemaValidationError(f"{path}: expected null", path=path)
+        _check_enum(value, schema, path=path)
         return
 
+    _check_enum(value, schema, path=path)
+
+
+def _check_enum(value: Any, schema: dict[str, Any], *, path: str) -> None:
     enum = schema.get("enum")
     if enum is not None and value not in enum:
         raise SchemaValidationError(f"{path}: value not in enum", path=path)
