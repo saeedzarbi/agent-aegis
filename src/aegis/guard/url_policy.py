@@ -56,6 +56,17 @@ def check_tool_url(
         )
         return signals
 
+    if parsed.username is not None or parsed.password is not None:
+        signals.append(
+            ThreatSignal(
+                rule_id="url_userinfo_blocked",
+                level=ThreatLevel.HIGH,
+                message="URL userinfo is not allowed",
+                evidence=evidence,
+            )
+        )
+        return signals
+
     if _is_blocked_host(host):
         signals.append(
             ThreatSignal(
