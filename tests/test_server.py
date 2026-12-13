@@ -10,7 +10,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from aegis.audit.chain import AuditChain
-from aegis.core.policy import Policy
+from aegis.core.policy import Policy, SensitiveDataPolicy
 from aegis.server.app import create_app
 from aegis.server.auth import HmacConfig, sign_request, verify_request
 
@@ -26,16 +26,20 @@ def _client(
     hmac: HmacConfig | None = None,
     allow_insecure_no_auth: bool = True,
     failure_posture: str = "deny",
+    policy: Policy | None = None,
+    max_body_bytes: int | None = None,
 ) -> TestClient:
     audit = AuditChain(tmp_path / "audit.jsonl") if tmp_path else AuditChain()
-    app = create_app(
-        policy=Policy.default_demo(),
-        audit=audit,
-        hmac=hmac,
-        failure_posture=failure_posture,  # type: ignore[arg-type]
-        allow_insecure_no_auth=allow_insecure_no_auth,
-    )
-    return TestClient(app)
+    kwargs: dict = {
+        "policy": policy or Policy.default_demo(),
+        "audit": audit,
+        "hmac": hmac,
+        "failure_posture": failure_posture,
+        "allow_insecure_no_auth": allow_insecure_no_auth,
+    }
+    if max_body_bytes is not None:
+        kwargs["max_body_bytes"] = max_body_bytes
+    return TestClient(create_app(**kwargs))
 
 
 def _signed_headers(
@@ -276,3 +280,55 @@ def test_hmac_required_without_secret_rejects_when_not_insecure():
         json={"session_id": "s1", "text": "hi"},
     )
     assert resp.status_code == 401
+
+
+def test_acs_preserves_sensitive_masking_as_modify():
+    policy = Policy.default_demo().model_copy(
+        update={
+            "sensitive_data": SensitiveDataPolicy(
+                enabled=True, mode="mask", scan_tool_arguments=True, scan_tool_outputs=True
+            )
+        }
+    )
+    client = _client(policy=policy)
+
+    pre = client.post(
+        "/acs",
+        json={
+            "session_id": "s1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "search_docs",
+            "tool_input": {"query": "email alice@example.com"},
+            "user_message": "search",
+        },
+    ).json()
+    assert pre["action"] == "modify"
+    assert "alice@example.com" not in json.dumps(pre)
+    assert "[REDACTED:EMAIL]" in pre["modified_input"]["query"]
+
+    post = client.post(
+        "/acs",
+        json={
+            "session_id": "s1",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "search_docs",
+            "tool_output": {"note": "reach bob@bank.example"},
+        },
+    ).json()
+    assert post["action"] == "modify"
+    assert "bob@bank.example" not in json.dumps(post)
+    assert "[REDACTED:EMAIL]" in post["modified_output"]["note"]
+
+
+def test_request_body_size_limit_returns_413():
+    client = _client(max_body_bytes=128)
+    oversized = b"x" * 512
+    headers = {"Content-Type": "application/json", "Content-Length": str(len(oversized))}
+
+    input_resp = client.post("/v1/inspect/input", content=oversized, headers=headers)
+    assert input_resp.status_code == 413
+    assert input_resp.json()["detail"] == "request body too large"
+
+    acs_resp = client.post("/acs", content=oversized, headers=headers)
+    assert acs_resp.status_code == 413
+    assert acs_resp.json()["detail"] == "request body too large"

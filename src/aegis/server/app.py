@@ -18,6 +18,11 @@ from aegis.server.auth import AuthError, HmacConfig, signed_headers, verify_requ
 logger = logging.getLogger("aegis.server")
 
 FailurePosture = Literal["deny", "proceed"]
+DEFAULT_MAX_BODY_BYTES = 1_048_576  # 1 MiB
+
+
+class BodyTooLargeError(Exception):
+    """Raised when an inbound request body exceeds the configured limit."""
 
 
 @dataclass
@@ -26,6 +31,7 @@ class ServerState:
     hmac: HmacConfig | None
     failure_posture: FailurePosture = "deny"
     allow_insecure_no_auth: bool = False
+    max_body_bytes: int = DEFAULT_MAX_BODY_BYTES
 
     @property
     def hmac_required(self) -> bool:
@@ -49,6 +55,7 @@ def create_app(
     hmac: HmacConfig | None = None,
     failure_posture: FailurePosture = "deny",
     allow_insecure_no_auth: bool = False,
+    max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
 ) -> Any:
     """Build the Starlette application (imports starlette lazily)."""
     require_server_deps()
@@ -62,6 +69,7 @@ def create_app(
         hmac=hmac,
         failure_posture=failure_posture if failure_posture in {"deny", "proceed"} else "deny",
         allow_insecure_no_auth=allow_insecure_no_auth,
+        max_body_bytes=max_body_bytes,
     )
     if state.hmac is None and not allow_insecure_no_auth:
         logger.warning(
@@ -84,11 +92,12 @@ def create_app(
         )
 
     async def inspect_input(request: Request) -> Response:
-        err = await _authenticate(request, state)
+        body, err = await _read_and_authenticate(request, state)
         if err is not None:
             return err
+        assert body is not None
         try:
-            payload = await request.json()
+            payload = json.loads(body.decode("utf-8") or "null")
         except Exception:  # noqa: BLE001
             return _error_json(request, state, "invalid JSON body", status=400)
         if not isinstance(payload, dict):
@@ -104,11 +113,12 @@ def create_app(
         return _signed_json(request, state, _decision_payload(decision, kind="input"))
 
     async def inspect_tool_call(request: Request) -> Response:
-        err = await _authenticate(request, state)
+        body, err = await _read_and_authenticate(request, state)
         if err is not None:
             return err
+        assert body is not None
         try:
-            payload = await request.json()
+            payload = json.loads(body.decode("utf-8") or "null")
             req = ToolCallRequest.model_validate(payload)
         except Exception as exc:  # noqa: BLE001
             return _error_json(request, state, f"invalid tool-call payload: {exc}", status=400)
@@ -116,11 +126,12 @@ def create_app(
         return _signed_json(request, state, _decision_payload(decision, kind="tool_call"))
 
     async def inspect_tool_output(request: Request) -> Response:
-        err = await _authenticate(request, state)
+        body, err = await _read_and_authenticate(request, state)
         if err is not None:
             return err
+        assert body is not None
         try:
-            payload = await request.json()
+            payload = json.loads(body.decode("utf-8") or "null")
             req = ToolOutputRequest.model_validate(payload)
         except Exception as exc:  # noqa: BLE001
             return _error_json(request, state, f"invalid tool-output payload: {exc}", status=400)
@@ -128,48 +139,49 @@ def create_app(
         return _signed_json(request, state, _decision_payload(decision, kind="tool_output"))
 
     async def audit_verify(request: Request) -> Response:
-        err = await _authenticate(request, state)
+        _body, err = await _read_and_authenticate(request, state)
         if err is not None:
             return err
         ok, detail = state.pipeline.audit.verify()
         return _signed_json(request, state, {"valid": ok, "detail": detail})
 
     async def acs_guardian(request: Request) -> Response:
-        err = await _authenticate(request, state)
+        body, err = await _read_and_authenticate(request, state)
         if err is not None:
             return err
+        assert body is not None
         try:
-            payload = await request.json()
+            payload = json.loads(body.decode("utf-8") or "null")
         except Exception as exc:  # noqa: BLE001
-            body = failure_response(
+            response = failure_response(
                 state.pipeline,
                 exc,
                 envelope={},
                 failure_posture=state.failure_posture,
             )
-            return _signed_json(request, state, body)
+            return _signed_json(request, state, response)
         if not isinstance(payload, dict):
-            body = failure_response(
+            response = failure_response(
                 state.pipeline,
                 ValueError("ACS envelope must be a JSON object"),
                 envelope={},
                 failure_posture=state.failure_posture,
             )
-            return _signed_json(request, state, body)
+            return _signed_json(request, state, response)
         try:
-            body = handle_acs_envelope(
+            response = handle_acs_envelope(
                 state.pipeline,
                 payload,
                 failure_posture=state.failure_posture,
             )
         except Exception as exc:  # noqa: BLE001 — belt-and-suspenders fail posture
-            body = failure_response(
+            response = failure_response(
                 state.pipeline,
                 exc,
                 envelope=payload,
                 failure_posture=state.failure_posture,
             )
-        return _signed_json(request, state, body)
+        return _signed_json(request, state, response)
 
     routes = [
         Route("/healthz", healthz, methods=["GET"]),
@@ -184,7 +196,49 @@ def create_app(
     return app
 
 
-async def _authenticate(request: Any, state: ServerState) -> Any | None:
+async def _read_body_limited(request: Any, max_body_bytes: int) -> bytes:
+    """Read the request body with a hard size cap (Content-Length + stream)."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_body_bytes:
+                raise BodyTooLargeError()
+        except ValueError:
+            pass
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_body_bytes:
+            raise BodyTooLargeError()
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _read_and_authenticate(
+    request: Any, state: ServerState
+) -> tuple[bytes | None, Any | None]:
+    """Bound the body, then authenticate. Returns ``(body, error_response)``."""
+    from starlette.responses import JSONResponse
+
+    try:
+        body = await _read_body_limited(request, state.max_body_bytes)
+    except BodyTooLargeError:
+        return None, JSONResponse(
+            {"detail": "request body too large"},
+            status_code=413,
+        )
+
+    auth_err = _authenticate_body(request, state, body)
+    if auth_err is not None:
+        return None, auth_err
+    return body, None
+
+
+def _authenticate_body(request: Any, state: ServerState, body: bytes) -> Any | None:
     from starlette.responses import JSONResponse
 
     if not state.hmac_required:
@@ -200,7 +254,6 @@ async def _authenticate(request: Any, state: ServerState) -> Any | None:
             )
         return None
     assert state.hmac is not None
-    body = await request.body()
     try:
         verify_request(
             state.hmac,
@@ -270,6 +323,7 @@ def run_server(
     hmac: HmacConfig | None = None,
     failure_posture: FailurePosture = "deny",
     allow_insecure_no_auth: bool = False,
+    max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
 ) -> None:
     require_server_deps()
     import uvicorn
@@ -280,5 +334,6 @@ def run_server(
         hmac=hmac,
         failure_posture=failure_posture,
         allow_insecure_no_auth=allow_insecure_no_auth,
+        max_body_bytes=max_body_bytes,
     )
     uvicorn.run(app, host=host, port=port, log_level="info")

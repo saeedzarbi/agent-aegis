@@ -103,9 +103,6 @@ def handle_acs_envelope(
 
 
 def decision_to_acs(decision: GuardDecision, *, event: str) -> dict[str, Any]:
-    if decision.verdict == GuardVerdict.ALLOW:
-        return {"action": "permit", "decision_id": decision.decision_id}
-
     if decision.verdict == GuardVerdict.BLOCK:
         top = _highest_signal(decision.signals)
         return {
@@ -115,16 +112,22 @@ def decision_to_acs(decision: GuardDecision, *, event: str) -> dict[str, Any]:
             "reason": top.message if top else "Blocked by policy",
         }
 
-    # REDACT → modify
-    body: dict[str, Any] = {
-        "action": "modify",
-        "decision_id": decision.decision_id,
-    }
-    if event == "PreToolUse":
-        body["modified_input"] = decision.sanitized_arguments or {}
-    else:
-        body["modified_output"] = decision.sanitized_output
-    return body
+    # REDACT, or ALLOW with PII/PCI masking — ACS host must use sanitized values.
+    masked = any(s.rule_id == "sensitive_masked" for s in decision.signals)
+    if decision.verdict == GuardVerdict.REDACT or (
+        decision.verdict == GuardVerdict.ALLOW and masked
+    ):
+        body: dict[str, Any] = {
+            "action": "modify",
+            "decision_id": decision.decision_id,
+        }
+        if event == "PreToolUse":
+            body["modified_input"] = decision.sanitized_arguments or {}
+        else:
+            body["modified_output"] = decision.sanitized_output
+        return body
+
+    return {"action": "permit", "decision_id": decision.decision_id}
 
 
 def failure_response(
