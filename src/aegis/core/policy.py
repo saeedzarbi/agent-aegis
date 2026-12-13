@@ -51,10 +51,13 @@ class Policy(BaseModel):
         return TenantPolicy(tenant_id=tenant_id)
 
     def tool_allowed(self, tenant_id: str, tool_name: str) -> bool:
+        """Fail-closed: empty ``allowed_tools`` denies all tools for the tenant."""
         tp = self.tenant(tenant_id)
         if tool_name in tp.deny_tools:
             return False
-        if tp.allowed_tools and tool_name not in tp.allowed_tools:
+        if not tp.allowed_tools:
+            return False
+        if tool_name not in tp.allowed_tools:
             return False
         for spec in tp.tools:
             if spec.name == tool_name:

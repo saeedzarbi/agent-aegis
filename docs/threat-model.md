@@ -33,8 +33,8 @@ Aegis runs **before** you hand data to an external model or execute a tool. It d
 
 | Threat | What could happen | What Aegis does today |
 |--------|-------------------|------------------------|
-| **Prompt injection** | User text tricks the model into unsafe tool use or policy bypass | Heuristic signals on user input; configurable block levels |
-| **Tool smuggling** | Disallowed tool names or dangerous argument keys (e.g. `bcc`) | Tenant tool allowlists; per-tool `blocked_argument_keys`; domain allowlists for `http_fetch` |
+| **Prompt injection** | User text tricks the model into unsafe tool use or policy bypass | Heuristic signals on user input, `agent_reasoning`, and tool-arg text; session fallback when hosts omit `user_message` |
+| **Tool smuggling** | Disallowed tool names or dangerous argument keys (e.g. `bcc`) | Fail-closed tool allowlists (empty list = deny all); per-tool `blocked_argument_keys`; https-only URL gate + domain allowlists for `http_fetch` |
 | **Secret exfil in args** | API tokens or key-shaped strings in tool payloads | Pattern checks in `threats`; Phase 1 token-like detectors in sensitive layer |
 | **PII/PCI leak to LLM** | Card numbers, SSN-shaped data, emails forwarded to cloud models | Optional Phase 1 scan on user input and tool args; **mask** or **block**; default **off** |
 | **Runaway automation** | Agent loops or spam via tools | Per-session rate limits on configured tools |

@@ -110,6 +110,14 @@ def serve(
     if failure_posture not in {"deny", "proceed"}:
         console.print("[red]--on-failure / ACS_ON_DECISION_FAILURE must be deny|proceed[/red]")
         raise typer.Exit(2)
+    if failure_posture == "proceed":
+        console.print(
+            "[yellow]warning:[/yellow] failure_posture=proceed is fail-open — "
+            "use only in labs; prefer deny for production"
+        )
+        logging.getLogger("aegis.server").warning(
+            "ACS failure_posture=proceed (fail-open); prefer deny in production"
+        )
 
     pol = Policy.from_yaml(policy) if policy else Policy.default_demo()
     audit = AuditChain(audit_log) if audit_log else AuditChain()

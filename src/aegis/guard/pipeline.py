@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from urllib.parse import urlparse
 
 from aegis.audit.chain import AuditChain
 from aegis.core.context import SessionContext
@@ -24,6 +23,7 @@ from aegis.guard.sensitive.engine import (
     scan_text,
 )
 from aegis.guard.threats import scan_tool_arguments, scan_tool_output, scan_user_text
+from aegis.guard.url_policy import check_tool_url, tool_needs_url_gate
 
 _LEVEL_ORDER = {
     ThreatLevel.NONE: 0,
@@ -58,6 +58,8 @@ class GuardPipeline:
             signals=signals,
             sanitized_user_text=sanitized_user_text,
         )
+        # Remember last user text so later tool-calls can fall back when hosts omit it.
+        self.sessions.set_last_user_text(tenant_id, session_id, text)
         self.audit.append(
             AuditEventType.USER_INPUT,
             session_id,
@@ -72,7 +74,12 @@ class GuardPipeline:
 
     def inspect_tool_call(self, request: ToolCallRequest) -> GuardDecision:
         signals: list[ThreatSignal] = []
-        signals.extend(scan_user_text(request.user_message))
+        user_text = request.user_message or self.sessions.last_user_text(
+            request.tenant_id, request.session_id
+        )
+        signals.extend(scan_user_text(user_text))
+        if request.agent_reasoning:
+            signals.extend(scan_user_text(request.agent_reasoning))
         signals.extend(scan_tool_arguments(request))
 
         if not self.policy.tool_allowed(request.tenant_id, request.tool_name):
@@ -99,21 +106,12 @@ class GuardPipeline:
                     )
                     sanitized.pop(key, None)
 
-            if request.tool_name == "http_fetch" and spec.allowed_domains:
+            allowed_domains = list(spec.allowed_domains)
+            if tool_needs_url_gate(request.tool_name, allowed_domains):
                 url = str(sanitized.get("url", ""))
-                host = urlparse(url).hostname or ""
-                if host and host not in spec.allowed_domains:
-                    signals.append(
-                        ThreatSignal(
-                            rule_id="domain_not_allowed",
-                            level=ThreatLevel.HIGH,
-                            message=f"Domain `{host}` not in allowlist",
-                            evidence=url[:120],
-                        )
-                    )
+                signals.extend(check_tool_url(url, allowed_domains=allowed_domains))
 
-            count = self.sessions.record_tool_call(request)
-            if count > spec.max_calls_per_session:
+            if self.sessions.tool_call_count(request) >= spec.max_calls_per_session:
                 signals.append(
                     ThreatSignal(
                         rule_id="tool_rate_limit",
@@ -121,9 +119,16 @@ class GuardPipeline:
                         message=f"Tool `{request.tool_name}` exceeded session limit",
                     )
                 )
+        elif tool_needs_url_gate(request.tool_name, None):
+            # http_fetch without a tool spec still needs an allowlist.
+            url = str(sanitized.get("url", ""))
+            signals.extend(check_tool_url(url, allowed_domains=[]))
 
         verdict = self._verdict_from_signals(signals)
         sanitized_args = sanitized if verdict in (GuardVerdict.ALLOW, GuardVerdict.REDACT) else None
+
+        if verdict in (GuardVerdict.ALLOW, GuardVerdict.REDACT) and spec is not None:
+            self.sessions.record_tool_call(request)
 
         decision = GuardDecision(
             verdict=verdict,

@@ -1,5 +1,21 @@
 # Releases
 
+## Unreleased (hardening)
+
+### Breaking
+
+- Empty tenant `allowed_tools` **denies all tools** (fail-closed). Unknown tenants with no policy entry are denied.
+- `http_fetch` (and any tool with a non-empty `allowed_domains`) always runs the URL gate: **https only**, host required, literal IPs / metadata / `*.local` blocked; empty allowlist → `domain_allowlist_required`.
+- Session rate limits increment only on `ALLOW` / `REDACT` (blocked attempts no longer consume quota).
+
+### Added
+
+- Injection heuristics on `agent_reasoning` and tool-argument text (`args_*` rule ids)
+- Session last-user-text fallback when tool-call `user_message` is empty
+- CLI warning when `--on-failure proceed` / fail-open posture is selected
+
+---
+
 ## v0.3.0
 
 **Tag:** `v0.3.0`  

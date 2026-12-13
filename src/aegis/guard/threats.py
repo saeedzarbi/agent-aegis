@@ -127,6 +127,17 @@ def scan_tool_arguments(request: ToolCallRequest) -> list[ThreatSignal]:
                 evidence=secret.group(0)[:32] + "…",
             )
         )
+    for rule_id, pattern, level, message in _INJECTION_PATTERNS:
+        match = pattern.search(blob)
+        if match:
+            signals.append(
+                ThreatSignal(
+                    rule_id=f"args_{rule_id}",
+                    level=level,
+                    message=f"Injection pattern in tool arguments: {message}",
+                    evidence=match.group(0)[:120],
+                )
+            )
     return signals
 
 
