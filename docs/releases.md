@@ -1,5 +1,32 @@
 # Releases
 
+## v0.3.0
+
+**Tag:** `v0.3.0`  
+**Python:** 3.11+
+
+HTTP sidecar for non-Python runtimes and OWASP ACS Guardian mode.
+
+### Included
+
+- Optional extra: `pip install "agent-aegis[server]"` (Starlette + Uvicorn); `all` includes `mcp` + `server`
+- `aegis serve` CLI: `--policy`, `--host`, `--port`, `--audit-log`, `--on-failure`, `--allow-insecure-no-auth`
+- REST: `GET /healthz`, `POST /v1/inspect/{input,tool-call,tool-output}`, `POST /v1/audit/verify`
+- OWASP ACS Guardian: `POST /acs` for `PreToolUse` / `PostToolUse` (`permit` / `modify` / `deny`)
+- HMAC-SHA256 request verification + response signing (`ACS_HMAC_*` / `AEGIS_HMAC_*`), replay window
+- Fail-closed ACS posture (`deny` default; `proceed` opt-in) with `ACS_HOOK` audit records
+- `Dockerfile` (Python 3.11-slim, non-root) and `examples/acs_hook_client.py`
+
+### Install
+
+```bash
+pip install -e ".[dev]"          # includes Starlette for tests
+pip install -e ".[server]"       # production sidecar
+pip install -e ".[all]"          # mcp + server
+```
+
+---
+
 ## v0.2.0
 
 **Tag:** `v0.2.0`  

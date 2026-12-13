@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/saeedzarbi/agent-aegis/actions/workflows/ci.yml/badge.svg)](https://github.com/saeedzarbi/agent-aegis/actions/workflows/ci.yml)
 
-In-process Python 3.11 guard for tool-calling agents: check user input, tool calls, and tool outputs before they hit your LLM or side-effecting tools.
+In-process Python 3.11 guard for tool-calling agents: check user input, tool calls, and tool outputs before they hit your LLM or side-effecting tools. Also ships an optional **HTTP sidecar** for non-Python runtimes and an **OWASP ACS Guardian** endpoint.
 
-You keep the model and the tools. Aegis returns **allow**, **redact**, or **block**. It does not call external APIs on its own. Features: injection heuristics (including **indirect prompt injection** on tool results), YAML policy, tool allowlists, session rate limits, hash-chained JSONL audit, optional Phase 1 **PII/PCI** mask/block (off by default), and an **MCP middleware** / tool-schema adapter.
+You keep the model and the tools. Aegis returns **allow**, **redact**, or **block**. It does not call external APIs on its own. Features: injection heuristics (including **indirect prompt injection** on tool results), YAML policy, tool allowlists, session rate limits, hash-chained JSONL audit, optional Phase 1 **PII/PCI** mask/block (off by default), **MCP middleware**, and **`aegis serve`**.
 
-**Release:** [v0.2.0](docs/releases.md).
+**Release:** [v0.3.0](docs/releases.md).
 
 ---
 
@@ -148,6 +148,36 @@ except AegisBlockedError as err:
 
 See `examples/mcp_guarded_agent.py`.
 
+### HTTP sidecar & ACS Guardian
+
+For TypeScript / Go / Java agents (or any runtime), run Aegis as a local sidecar:
+
+```bash
+pip install "agent-aegis[server]"
+export ACS_HMAC_SECRET=replace-me
+export ACS_HMAC_KEY_ID=local
+aegis serve --policy policies/demo.yaml --host 127.0.0.1 --port 8787
+# Docker: docker build -t aegis . && docker run --rm -p 8787:8787 -e ACS_HMAC_SECRET=replace-me aegis
+```
+
+| Route | Purpose |
+|-------|---------|
+| `GET /healthz` | Liveness + `failure_posture` / `hmac_required` |
+| `POST /v1/inspect/input` | `inspect_user_input` |
+| `POST /v1/inspect/tool-call` | `inspect_tool_call` |
+| `POST /v1/inspect/tool-output` | `inspect_tool_output` |
+| `POST /v1/audit/verify` | Hash-chain verification |
+| `POST /acs` | OWASP ACS `PreToolUse` / `PostToolUse` → `permit` / `modify` / `deny` |
+
+HMAC headers (either naming): `X-Aegis-Key-Id` / `X-ACS-Key-Id`, `X-Aegis-Timestamp` / `X-ACS-Timestamp`, `X-Aegis-Signature` / `X-ACS-Signature`. Local-only escape hatch: `--allow-insecure-no-auth` (logs a warning). Failure posture: `--on-failure deny|proceed` or `ACS_ON_DECISION_FAILURE` (default **deny**).
+
+```bash
+# Demo client (permit / modify / deny + PostToolUse injection block)
+ACS_HMAC_SECRET=dev-secret ACS_HMAC_KEY_ID=local \
+  aegis serve --allow-insecure-no-auth --policy policies/demo.yaml &
+ACS_HMAC_SECRET=dev-secret python examples/acs_hook_client.py
+```
+
 ---
 
 ## Roadmap
@@ -155,7 +185,7 @@ See `examples/mcp_guarded_agent.py`.
 - [x] MCP middleware / tool-schema adapter
 - [ ] Optional local LLM judge for gray-area calls
 - [ ] OPA/Rego export
-- [ ] HTTP sidecar for non-Python runtimes
+- [x] HTTP sidecar for non-Python runtimes
 
 ## License
 

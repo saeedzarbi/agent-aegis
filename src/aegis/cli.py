@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import typer
@@ -67,6 +68,81 @@ def verify_audit(
     raise typer.Exit(1)
 
 
+@app.command()
+def serve(
+    policy: Path | None = typer.Option(None, "--policy", "-p", help="Policy YAML path"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind address"),
+    port: int = typer.Option(8787, "--port", help="Bind port"),
+    audit_log: Path | None = typer.Option(
+        None, "--audit-log", help="Optional JSONL audit log path"
+    ),
+    on_failure: str | None = typer.Option(
+        None,
+        "--on-failure",
+        help="ACS failure posture: deny (fail-closed) or proceed "
+        "(default: ACS_ON_DECISION_FAILURE or deny)",
+    ),
+    allow_insecure_no_auth: bool = typer.Option(
+        False,
+        "--allow-insecure-no-auth",
+        help="Disable HMAC auth (local/dev only)",
+    ),
+) -> None:
+    """Run the HTTP sidecar (REST /v1/* + OWASP ACS Guardian /acs)."""
+    try:
+        from aegis.server import create_app, require_server_deps
+        from aegis.server.auth import HmacConfig
+    except ImportError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
+
+    try:
+        require_server_deps()
+    except ImportError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
+
+    import os
+
+    import uvicorn
+
+    failure_posture = on_failure or os.environ.get("ACS_ON_DECISION_FAILURE") or "deny"
+    if failure_posture not in {"deny", "proceed"}:
+        console.print("[red]--on-failure / ACS_ON_DECISION_FAILURE must be deny|proceed[/red]")
+        raise typer.Exit(2)
+
+    pol = Policy.from_yaml(policy) if policy else Policy.default_demo()
+    audit = AuditChain(audit_log) if audit_log else AuditChain()
+    hmac_cfg = HmacConfig.from_env()
+    hmac_status = (
+        f"enabled (key_id={hmac_cfg.key_id})"
+        if hmac_cfg is not None
+        else "disabled (no ACS_HMAC_SECRET / AEGIS_HMAC_SECRET)"
+    )
+    if allow_insecure_no_auth:
+        hmac_status = "INSECURE — verification disabled (--allow-insecure-no-auth)"
+        logging.getLogger("aegis.server").warning(
+            "HMAC authentication disabled via --allow-insecure-no-auth"
+        )
+
+    url = f"http://{host}:{port}"
+    console.print("[bold]Agent Aegis HTTP sidecar[/bold]")
+    console.print(f"  listen:   {url}")
+    console.print(f"  routes:   {url}/v1/*  ·  {url}/acs  ·  {url}/healthz")
+    console.print(f"  audit:    {audit_log if audit_log else '(in-memory)'}")
+    console.print(f"  failure:  {failure_posture}")
+    console.print(f"  hmac:     {hmac_status}")
+
+    starlette_app = create_app(
+        policy=pol,
+        audit=audit,
+        hmac=hmac_cfg,
+        failure_posture=failure_posture,  # type: ignore[arg-type]
+        allow_insecure_no_auth=allow_insecure_no_auth,
+    )
+    uvicorn.run(starlette_app, host=host, port=port, log_level="info")
+
+
 def _print_decision(decision) -> None:
     color = {"allow": "green", "block": "red", "redact": "yellow"}.get(decision.verdict, "white")
     console.print(f"Verdict: [{color}]{decision.verdict}[/]")
@@ -74,6 +150,8 @@ def _print_decision(decision) -> None:
         console.print(f"Sanitized user text: {decision.sanitized_user_text}")
     if decision.sanitized_arguments is not None:
         console.print(f"Sanitized args: {decision.sanitized_arguments}")
+    if decision.sanitized_output is not None:
+        console.print(f"Sanitized output: {decision.sanitized_output}")
     if not decision.signals:
         return
     table = Table("Rule", "Level", "Message")

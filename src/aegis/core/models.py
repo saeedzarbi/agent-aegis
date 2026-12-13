@@ -69,6 +69,7 @@ class AuditEventType(StrEnum):
     TOOL_REQUEST = "tool_request"
     TOOL_DECISION = "tool_decision"
     TOOL_RESULT = "tool_result"
+    ACS_HOOK = "acs_hook"
 
 
 class AuditRecord(BaseModel):
