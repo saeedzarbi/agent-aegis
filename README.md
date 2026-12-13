@@ -2,17 +2,17 @@
 
 [![CI](https://github.com/saeedzarbi/agent-aegis/actions/workflows/ci.yml/badge.svg)](https://github.com/saeedzarbi/agent-aegis/actions/workflows/ci.yml)
 
-In-process Python 3.11 guard for tool-calling agents: check user input and tool calls before they hit your LLM or side-effecting tools.
+In-process Python 3.11 guard for tool-calling agents: check user input, tool calls, and tool outputs before they hit your LLM or side-effecting tools.
 
-You keep the model and the tools. Aegis returns **allow**, **redact**, or **block**. It does not call external APIs on its own. Features: injection heuristics, YAML policy, tool allowlists, session rate limits, hash-chained JSONL audit, and optional Phase 1 **PII/PCI** mask/block (off by default).
+You keep the model and the tools. Aegis returns **allow**, **redact**, or **block**. It does not call external APIs on its own. Features: injection heuristics (including **indirect prompt injection** on tool results), YAML policy, tool allowlists, session rate limits, hash-chained JSONL audit, optional Phase 1 **PII/PCI** mask/block (off by default), and an **MCP middleware** / tool-schema adapter.
 
-**Release:** [v0.1.0](docs/releases.md) (git tag `v0.1.0`).
+**Release:** [v0.2.0](docs/releases.md).
 
 ---
 
 ## Architecture
 
-Same process as your agent. Run `inspect_user_input()` before the model; run `inspect_tool_call()` before executing tools. Use `sanitized_user_text` / `sanitized_arguments` when sensitive-data policy is on.
+Same process as your agent. Run `inspect_user_input()` before the model; run `inspect_tool_call()` before executing tools; run `inspect_tool_output()` on results before they return to the LLM. Use `sanitized_user_text` / `sanitized_arguments` / `sanitized_output` when policy redacts.
 
 ```mermaid
 flowchart LR
@@ -20,7 +20,7 @@ flowchart LR
     U[User / channel]
     G[Agent Aegis guard]
     P[Planner / LLM]
-    T[Tools<br/>email · HTTP · DB · …]
+    T[Tools<br/>email · HTTP · MCP · …]
     A[(Audit log<br/>hash-chained JSONL)]
   end
 
@@ -28,6 +28,8 @@ flowchart LR
   G -->|sanitized text| P
   P -->|tool request| G
   G -->|allow / redact / block| T
+  T -->|tool result| G
+  G -->|sanitized output| P
   G --> A
 
   style G fill:#e8f4ea,stroke:#2d6a4f,stroke-width:2px
@@ -37,7 +39,7 @@ Module map and audit behavior: [docs/project-layout.md](docs/project-layout.md).
 
 ### Docs
 
-- [docs/releases.md](docs/releases.md) — v0.1.0 notes
+- [docs/releases.md](docs/releases.md) — release notes
 - [docs/compliance.md](docs/compliance.md) — evaluation notes for reviewers
 - [docs/sanitization-phase1-problem.md](docs/sanitization-phase1-problem.md) — PII/PCI layer scope
 - [docs/threat-model.md](docs/threat-model.md) — assets, threats, non-goals
@@ -58,6 +60,7 @@ aegis check-tool --policy policies/demo.yaml send_email \
   --user "send report"
 
 python examples/mini_agent.py
+python examples/mcp_guarded_agent.py
 pytest -q
 ```
 
@@ -73,6 +76,7 @@ sensitive_data:
   mode: block          # block | mask
   scan_user_input: true
   scan_tool_arguments: true
+  scan_tool_outputs: true
 
 tenants:
   - tenant_id: default
@@ -83,13 +87,13 @@ tenants:
         blocked_argument_keys: [bcc, attachments]
       - name: http_fetch
         allowed_domains: [api.github.com, docs.python.org]
+        max_output_chars: 50000
 ```
 
 **Code:**
 
 ```python
-from aegis import GuardPipeline, Policy
-from aegis.core.models import ToolCallRequest
+from aegis import GuardPipeline, Policy, ToolCallRequest, ToolOutputRequest
 
 guard = GuardPipeline(Policy.from_yaml("policies/demo.yaml"))
 
@@ -110,14 +114,45 @@ if decision.verdict.value == "block":
     raise SystemExit("blocked tool call")
 
 args = decision.sanitized_arguments or {"url": "https://api.github.com/..."}
-run_tool("http_fetch", args)
+raw = run_tool("http_fetch", args)
+
+out = guard.inspect_tool_output(
+    ToolOutputRequest(
+        session_id="s1",
+        tool_name="http_fetch",
+        output=raw,
+        decision_id=decision.decision_id,
+    )
+)
+if out.verdict.value == "block":
+    raise SystemExit("blocked tool output")
+safe = out.sanitized_output
 ```
+
+### MCP middleware
+
+Optional SDK extra: `pip install "agent-aegis[mcp]"`. Core stays dependency-light; `aegis.mcp` works with plain handlers in tests.
+
+```python
+from aegis import GuardPipeline, Policy
+from aegis.mcp import AegisBlockedError, AegisMCPGuard
+
+mcp = AegisMCPGuard(GuardPipeline(Policy.from_yaml("policies/demo.yaml")))
+print([t["name"] for t in mcp.filter_listed_tools(tools_from_server)])
+
+try:
+    result = mcp.call_tool(handler, {"name": "http_fetch", "arguments": {"url": "..."}})
+except AegisBlockedError as err:
+    return err.to_mcp_result()  # isError=True + decision_id, no raw evidence
+```
+
+See `examples/mcp_guarded_agent.py`.
 
 ---
 
 ## Roadmap
 
-- [ ] MCP middleware / tool-schema adapter
+- [x] MCP middleware / tool-schema adapter
 - [ ] Optional local LLM judge for gray-area calls
 - [ ] OPA/Rego export
 - [ ] HTTP sidecar for non-Python runtimes

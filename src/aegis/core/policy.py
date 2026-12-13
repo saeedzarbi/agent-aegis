@@ -13,6 +13,8 @@ class ToolPolicy(BaseModel):
     max_calls_per_session: int = 50
     blocked_argument_keys: list[str] = Field(default_factory=list)
     allowed_domains: list[str] = Field(default_factory=list)
+    max_output_chars: int | None = None
+    output_injection_block_level: str | None = None
 
 
 class SensitiveDataPolicy(BaseModel):
@@ -22,6 +24,7 @@ class SensitiveDataPolicy(BaseModel):
     mode: str = "block"  # block | mask
     scan_user_input: bool = True
     scan_tool_arguments: bool = True
+    scan_tool_outputs: bool = True
 
 
 class TenantPolicy(BaseModel):
@@ -37,6 +40,7 @@ class Policy(BaseModel):
     version: int = 1
     default_tenant: str = "default"
     injection_block_level: str = "medium"
+    output_injection_block_level: str | None = None
     sensitive_data: SensitiveDataPolicy = Field(default_factory=SensitiveDataPolicy)
     tenants: list[TenantPolicy] = Field(default_factory=list)
 

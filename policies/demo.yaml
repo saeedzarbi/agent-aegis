@@ -7,6 +7,7 @@ sensitive_data:
   mode: block # block | mask
   scan_user_input: true
   scan_tool_arguments: true
+  scan_tool_outputs: true
 tenants:
   - tenant_id: default
     allowed_tools:
@@ -24,3 +25,4 @@ tenants:
         allowed_domains:
           - api.github.com
           - docs.python.org
+        max_output_chars: 50000

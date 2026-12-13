@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from typing import Any
 from urllib.parse import urlparse
 
 from aegis.audit.chain import AuditChain
@@ -11,6 +13,7 @@ from aegis.core.models import (
     ThreatLevel,
     ThreatSignal,
     ToolCallRequest,
+    ToolOutputRequest,
 )
 from aegis.core.policy import Policy
 from aegis.guard.sensitive.engine import (
@@ -20,7 +23,7 @@ from aegis.guard.sensitive.engine import (
     scan_structure,
     scan_text,
 )
-from aegis.guard.threats import scan_tool_arguments, scan_user_text
+from aegis.guard.threats import scan_tool_arguments, scan_tool_output, scan_user_text
 
 _LEVEL_ORDER = {
     ThreatLevel.NONE: 0,
@@ -140,7 +143,63 @@ class GuardPipeline:
         )
         return decision
 
-    def _verdict_from_signals(self, signals: list[ThreatSignal]) -> GuardVerdict:
+    def inspect_tool_output(self, request: ToolOutputRequest) -> GuardDecision:
+        """Inspect tool results for indirect injection and sensitive data before LLM egress."""
+        signals: list[ThreatSignal] = list(scan_tool_output(request.output))
+        sanitized: Any = request.output
+        spec = self.policy.tool_spec(request.tenant_id, request.tool_name)
+
+        if spec and spec.max_output_chars is not None:
+            signals, sanitized = self._enforce_max_output_chars(
+                sanitized, spec.max_output_chars, signals
+            )
+
+        signals, sanitized = self._apply_sensitive_tool_output(sanitized, signals)
+
+        block_from = self._output_block_from(spec)
+        verdict = self._verdict_from_signals(signals, block_from=block_from)
+        if any(s.rule_id == "output_truncated" for s in signals) and verdict == GuardVerdict.ALLOW:
+            verdict = GuardVerdict.REDACT
+
+        sanitized_output = (
+            sanitized if verdict in (GuardVerdict.ALLOW, GuardVerdict.REDACT) else None
+        )
+        decision = GuardDecision(
+            verdict=verdict,
+            signals=signals,
+            sanitized_output=sanitized_output,
+        )
+        self.audit.append(
+            AuditEventType.TOOL_RESULT,
+            request.session_id,
+            request.tenant_id,
+            {
+                "tool": request.tool_name,
+                "verdict": verdict,
+                "decision_id": decision.decision_id,
+                "prior_decision_id": request.decision_id,
+                "signals": [s.model_dump() for s in signals],
+            },
+        )
+        return decision
+
+    def _output_block_from(self, spec) -> int:
+        level = None
+        if spec and spec.output_injection_block_level:
+            level = spec.output_injection_block_level
+        elif self.policy.output_injection_block_level:
+            level = self.policy.output_injection_block_level
+        else:
+            level = self.policy.injection_block_level
+        return _LEVEL_ORDER[ThreatLevel(level)]
+
+    def _verdict_from_signals(
+        self,
+        signals: list[ThreatSignal],
+        *,
+        block_from: int | None = None,
+    ) -> GuardVerdict:
+        threshold = self._block_from if block_from is None else block_from
         if not signals:
             return GuardVerdict.ALLOW
         high_or_above = [
@@ -148,12 +207,32 @@ class GuardPipeline:
         ]
         if any(s.rule_id == "blocked_arg_key" for s in signals) and not high_or_above:
             return GuardVerdict.REDACT
+        if any(s.rule_id == "output_truncated" for s in signals) and not high_or_above:
+            return GuardVerdict.REDACT
         max_level = max(_LEVEL_ORDER[s.level] for s in signals)
         if max_level >= _LEVEL_ORDER[ThreatLevel.CRITICAL]:
             return GuardVerdict.BLOCK
-        if max_level >= self._block_from:
+        if max_level >= threshold:
             return GuardVerdict.BLOCK
         return GuardVerdict.ALLOW
+
+    def _enforce_max_output_chars(
+        self,
+        output: Any,
+        max_chars: int,
+        signals: list[ThreatSignal],
+    ) -> tuple[list[ThreatSignal], Any]:
+        length = _output_char_len(output)
+        if length <= max_chars:
+            return signals, output
+        signals.append(
+            ThreatSignal(
+                rule_id="output_truncated",
+                level=ThreatLevel.MEDIUM,
+                message=f"Tool output truncated to {max_chars} characters",
+            )
+        )
+        return signals, _truncate_output(output, max_chars)
 
     def _apply_sensitive_user_input(
         self,
@@ -167,8 +246,6 @@ class GuardPipeline:
         if not matches:
             return signals, None
         if cfg.mode == "mask":
-            from aegis.core.models import ThreatLevel, ThreatSignal
-
             signals.append(
                 ThreatSignal(
                     rule_id="sensitive_masked",
@@ -192,8 +269,6 @@ class GuardPipeline:
         if not matches:
             return signals, arguments
         if cfg.mode == "mask":
-            from aegis.core.models import ThreatLevel, ThreatSignal
-
             signals.append(
                 ThreatSignal(
                     rule_id="sensitive_masked",
@@ -204,6 +279,68 @@ class GuardPipeline:
             return signals, mask_structure_from_matches(arguments)
         signals.extend(_signals_from_structure(arguments))
         return signals, arguments
+
+    def _apply_sensitive_tool_output(
+        self,
+        output: Any,
+        signals: list[ThreatSignal],
+    ) -> tuple[list[ThreatSignal], Any]:
+        cfg = self.policy.sensitive_data
+        if not cfg.enabled or not cfg.scan_tool_outputs:
+            return signals, output
+        if isinstance(output, str):
+            matches = scan_text(output)
+            if not matches:
+                return signals, output
+            if cfg.mode == "mask":
+                signals.append(
+                    ThreatSignal(
+                        rule_id="sensitive_masked",
+                        level=ThreatLevel.LOW,
+                        message="Sensitive values masked in tool output",
+                    )
+                )
+                return signals, mask_text(output, matches)
+            signals.extend(matches_to_signals(output, matches))
+            return signals, output
+
+        matches = scan_structure(output)
+        if not matches:
+            return signals, output
+        if cfg.mode == "mask":
+            signals.append(
+                ThreatSignal(
+                    rule_id="sensitive_masked",
+                    level=ThreatLevel.LOW,
+                    message="Sensitive values masked in tool output",
+                )
+            )
+            return signals, mask_structure_from_matches(output)
+        signals.extend(_signals_from_structure(output))
+        return signals, output
+
+
+def _output_char_len(output: Any) -> int:
+    if isinstance(output, str):
+        return len(output)
+    try:
+        return len(json.dumps(output, default=str))
+    except (TypeError, ValueError):
+        return len(str(output))
+
+
+def _truncate_output(output: Any, max_chars: int) -> Any:
+    if isinstance(output, str):
+        if len(output) <= max_chars:
+            return output
+        return output[:max_chars] + "…"
+    try:
+        blob = json.dumps(output, default=str)
+    except (TypeError, ValueError):
+        blob = str(output)
+    if len(blob) <= max_chars:
+        return output
+    return blob[:max_chars] + "…"
 
 
 def _signals_from_structure(node) -> list[ThreatSignal]:

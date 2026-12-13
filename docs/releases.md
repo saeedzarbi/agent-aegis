@@ -1,5 +1,32 @@
 # Releases
 
+## v0.2.0
+
+**Tag:** `v0.2.0`  
+**Python:** 3.11+
+
+Tool-output inspection for indirect prompt injection, plus MCP middleware.
+
+### Included
+
+- `ToolOutputRequest` and `GuardPipeline.inspect_tool_output()` with `sanitized_output`
+- Indirect prompt-injection heuristics on nested tool results (`scan_tool_output`)
+- Policy: `sensitive_data.scan_tool_outputs`, `ToolPolicy.max_output_chars`, optional `output_injection_block_level`
+- `aegis.mcp`: `AegisMCPGuard` / `MCPToolMiddleware`, schema validation, `tools/list` filtering, sync/async wrappers
+- Optional extra: `pip install "agent-aegis[mcp]"` (core remains SDK-free)
+- Example: `examples/mcp_guarded_agent.py`
+- Audit: `TOOL_RESULT` events correlated via optional `decision_id`
+
+### Install
+
+```bash
+pip install -e ".[dev]"
+# optional MCP SDK:
+pip install -e ".[mcp]"
+```
+
+---
+
 ## v0.1.0
 
 **Tag:** `v0.1.0`  

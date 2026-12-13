@@ -27,6 +27,16 @@ class ToolCallRequest(BaseModel):
     agent_reasoning: str = ""
 
 
+class ToolOutputRequest(BaseModel):
+    """Normalized tool result to inspect before it reaches the LLM."""
+
+    session_id: str
+    tenant_id: str = "default"
+    tool_name: str
+    output: Any
+    decision_id: str | None = None
+
+
 class ThreatSignal(BaseModel):
     rule_id: str
     level: ThreatLevel
@@ -45,6 +55,7 @@ class GuardDecision(BaseModel):
     signals: list[ThreatSignal] = Field(default_factory=list)
     sanitized_arguments: dict[str, Any] | None = None
     sanitized_user_text: str | None = None
+    sanitized_output: Any | None = None
     decision_id: str = Field(default_factory=lambda: str(uuid4()))
     decided_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
