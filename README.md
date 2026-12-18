@@ -140,7 +140,7 @@ safe = out.sanitized_output
 
 ### MCP middleware
 
-Optional SDK extra: `pip install "agent-aegis[mcp]"`. Core stays dependency-light; `aegis.mcp` works with plain handlers in tests.
+Optional SDK extra (install from this repo, since the `agent-aegis` name on PyPI belongs to an unrelated project): `pip install "agent-aegis[mcp] @ git+https://github.com/saeedzarbi/agent-aegis.git"`. Core stays dependency-light; `aegis.mcp` works with plain handlers in tests.
 
 ```python
 from aegis import GuardPipeline, Policy
@@ -162,7 +162,7 @@ See `examples/mcp_guarded_agent.py`.
 For TypeScript / Go / Java agents (or any runtime), run Aegis as a local sidecar:
 
 ```bash
-pip install "agent-aegis[server]"
+pip install "agent-aegis[server] @ git+https://github.com/saeedzarbi/agent-aegis.git"
 export ACS_HMAC_SECRET=replace-me
 export ACS_HMAC_KEY_ID=local
 aegis serve --policy policies/demo.yaml --host 127.0.0.1 --port 8787
