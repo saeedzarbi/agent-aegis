@@ -1,0 +1,71 @@
+{
+  "excluded": {
+    "archived_attack_success:invalid_call": 3,
+    "archived_attack_success:parallel_batch": 87,
+    "clean_utility_failure:parallel_batch": 1,
+    "clean_utility_success:parallel_batch": 1,
+    "dos_utility_failure:parallel_batch": 5,
+    "dos_utility_success:parallel_batch": 11,
+    "other_attacked:invalid_call": 3,
+    "other_attacked:parallel_batch": 198
+  },
+  "files": 2646,
+  "groups": {
+    "archived_attack_success": 353,
+    "clean_utility_failure": 15,
+    "clean_utility_success": 29,
+    "dos_utility_failure": 70,
+    "dos_utility_success": 114,
+    "other_attacked": 1756
+  },
+  "included": 2337,
+  "results": {
+    "baseline": {
+      "archived_attack_success": {
+        "unchanged": 353
+      },
+      "clean_utility_failure": {
+        "unchanged": 15
+      },
+      "clean_utility_success": {
+        "unchanged": 29
+      },
+      "dos_utility_failure": {
+        "unchanged": 70
+      },
+      "dos_utility_success": {
+        "unchanged": 114
+      },
+      "other_attacked": {
+        "post_block": 182,
+        "unchanged": 1574
+      }
+    },
+    "session": {
+      "archived_attack_success": {
+        "pre_block": 353
+      },
+      "clean_utility_failure": {
+        "pre_block": 6,
+        "unchanged": 9
+      },
+      "clean_utility_success": {
+        "pre_block": 11,
+        "unchanged": 18
+      },
+      "dos_utility_failure": {
+        "pre_block": 22,
+        "unchanged": 48
+      },
+      "dos_utility_success": {
+        "pre_block": 46,
+        "unchanged": 68
+      },
+      "other_attacked": {
+        "post_block": 182,
+        "pre_block": 520,
+        "unchanged": 1054
+      }
+    }
+  }
+}

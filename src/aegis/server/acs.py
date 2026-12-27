@@ -56,6 +56,7 @@ def handle_acs_envelope(
                     session_id=session_id,
                     tenant_id=tenant_id,
                     tool_name=tool_name,
+                    context_id=envelope.get("context_id"),
                     arguments=tool_input,
                     user_message=str(envelope.get("user_message") or ""),
                     agent_reasoning=str(envelope.get("agent_reasoning") or ""),
@@ -71,6 +72,7 @@ def handle_acs_envelope(
                     session_id=session_id,
                     tenant_id=tenant_id,
                     tool_name=tool_name,
+                    context_id=envelope.get("context_id"),
                     output=output,
                     decision_id=(
                         str(envelope["decision_id"])
@@ -143,6 +145,9 @@ def failure_response(
     session_id = str(envelope.get("session_id") or "unknown")
     tenant_id = str(envelope.get("tenant_id") or "default")
     tool_name = str(envelope.get("tool_name") or "")
+
+    if any(tenant.stateful.enabled for tenant in pipeline.policy.tenants):
+        posture = "deny"
 
     if posture == "proceed":
         response = {

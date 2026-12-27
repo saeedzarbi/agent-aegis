@@ -41,11 +41,11 @@ Aegis runs **before** you hand data to an external model or execute a tool. It d
 | **Malicious or mistaken policy** | Overly permissive YAML checked into prod | Policy is code—review in PRs, test with `pytest` / CLI; Aegis does not validate business intent |
 | **Audit tampering** | Attacker edits log to hide tool abuse | Hash chain on append; does not encrypt or ship logs off-host by itself |
 
-## v0.4 development: cross-tool information flow
+## v0.4 alpha: cross-tool information flow
 
 An opt-in session-level monitor handles unsafe compositions of individually
 authorized tools, under a trusted host and correctly configured label
-contracts. It is not a complete provenance engine. See
+contracts. Optional host-controlled isolated or derived context snapshots reduce overblocking under a strict isolation contract; there is no automatic semantic provenance or trust in agent-chosen context identifiers. It is not a complete provenance engine. See
 [stateful security](stateful-security.md) for the exact guarantee, lifecycle
 requirements and residual risks.
 

@@ -153,18 +153,28 @@ def create_app(
             tenant_id = payload.get("tenant_id")
             if not isinstance(tenant_id, str) or not tenant_id:
                 raise ValueError("tenant_id is required")
-            if request.url.path.endswith("/open"):
+            if request.url.path == "/v1/session/open":
                 session_id = state.pipeline.open_stateful_session(tenant_id)
                 return _signed_json(request, state, {"session_id": session_id})
             session_id = payload.get("session_id")
             if not isinstance(session_id, str) or not session_id:
                 raise ValueError("session_id is required")
+            if request.url.path == "/v1/context/open":
+                parents = payload.get("parents")
+                if parents is not None and not isinstance(parents, list):
+                    raise ValueError("parents must be a list")
+                context_id = state.pipeline.open_stateful_context(
+                    tenant_id, session_id, parents=parents
+                )
+                return _signed_json(request, state, {"context_id": context_id})
             closed = state.pipeline.close_stateful_session(tenant_id, session_id)
             return _signed_json(request, state, {"closed": closed})
         except (ValueError, TypeError):
             return _error_json(request, state, "invalid stateful session request", status=400)
         except RuntimeError:
-            return _error_json(request, state, "stateful session capacity reached", status=503)
+            return _error_json(
+                request, state, "stateful session/context capacity reached", status=503
+            )
 
     async def audit_verify(request: Request) -> Response:
         _body, err = await _read_and_authenticate(request, state)
@@ -218,6 +228,7 @@ def create_app(
         Route("/v1/inspect/tool-output", inspect_tool_output, methods=["POST"]),
         Route("/v1/session/open", stateful_session, methods=["POST"]),
         Route("/v1/session/close", stateful_session, methods=["POST"]),
+        Route("/v1/context/open", stateful_session, methods=["POST"]),
         Route("/v1/audit/verify", audit_verify, methods=["POST"]),
         Route("/acs", acs_guardian, methods=["POST"]),
     ]

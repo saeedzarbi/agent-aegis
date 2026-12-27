@@ -1,11 +1,13 @@
 # Releases
 
-## In development (v0.4 stateful security)
+## v0.4.0a1 (development alpha; not a tagged release)
 
 - Opt-in session-level information flow control with explicit tool label contracts.
 - Fail-closed session lifecycle, one in-flight authorization per session, correlated results.
 - Authenticated sidecar lifecycle and ACS integration; audit provenance metadata.
-- Synthetic baseline comparison and regression tests.
+- Trusted context snapshots, parent label inheritance and context-bound output checks.
+- Synthetic baseline comparison, archived AgentDojo tool replay and latency measurements.
+- See [evaluation](../benchmarks/README.md) for observed utility loss and scope limits.
 - See [stateful security](stateful-security.md) for security assumptions and limitations.
 
 ## Unreleased (hardening)

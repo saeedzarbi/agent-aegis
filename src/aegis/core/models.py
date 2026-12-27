@@ -22,6 +22,7 @@ class ToolCallRequest(BaseModel):
     session_id: str
     tenant_id: str = "default"
     tool_name: str
+    context_id: str | None = None
     arguments: dict[str, Any] = Field(default_factory=dict)
     user_message: str = ""
     agent_reasoning: str = ""
@@ -33,6 +34,7 @@ class ToolOutputRequest(BaseModel):
     session_id: str
     tenant_id: str = "default"
     tool_name: str
+    context_id: str | None = None
     output: Any
     decision_id: str | None = None
 
@@ -70,6 +72,7 @@ class AuditEventType(StrEnum):
     TOOL_DECISION = "tool_decision"
     TOOL_RESULT = "tool_result"
     ACS_HOOK = "acs_hook"
+    FLOW_CONTEXT = "flow_context"
 
 
 class AuditRecord(BaseModel):

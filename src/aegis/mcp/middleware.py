@@ -65,6 +65,7 @@ class AegisMCPGuard:
         *,
         tenant_id: str | None = None,
         session_id: str = "mcp",
+        context_id: str | None = None,
         raise_on_block: bool = True,
         validate_schemas: bool = True,
         tool_schemas: dict[str, dict[str, Any]] | None = None,
@@ -72,6 +73,7 @@ class AegisMCPGuard:
         self.pipeline = pipeline
         self.tenant_id = tenant_id or pipeline.policy.default_tenant
         self.session_id = session_id
+        self.context_id = context_id
         self.raise_on_block = raise_on_block
         self.validate_schemas = validate_schemas
         self.tool_schemas = tool_schemas or {}
@@ -125,6 +127,7 @@ class AegisMCPGuard:
             if issues:
                 return self._block_schema(request, issues[0])
 
+        request.context_id = self.context_id
         decision = self.pipeline.inspect_tool_call(request)
         if decision.verdict == GuardVerdict.BLOCK and self.raise_on_block:
             raise AegisBlockedError(
@@ -219,6 +222,7 @@ class AegisMCPGuard:
             tenant_id=tenant_id or self.tenant_id,
             decision_id=decision_id,
         )
+        request.context_id = self.context_id
         decision = self.pipeline.inspect_tool_output(request)
         if decision.verdict == GuardVerdict.BLOCK and self.raise_on_block:
             raise AegisBlockedError(

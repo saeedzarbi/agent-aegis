@@ -377,3 +377,36 @@ def test_stateful_sidecar_refuses_insecure_or_fail_open(hmac_cfg):
         create_app(policy=policy, allow_insecure_no_auth=True)
     with pytest.raises(ValueError, match="fail-closed"):
         create_app(policy=policy, hmac=hmac_cfg, failure_posture="proceed")
+
+
+def test_scoped_signed_sidecar_roundtrip(hmac_cfg):
+    policy = Policy.from_yaml(Path(__file__).parents[1] / "policies/stateful.yaml")
+    client = _client(hmac=hmac_cfg, allow_insecure_no_auth=False, policy=policy)
+
+    def post(path, payload, expected=200):
+        body = json.dumps(payload).encode()
+        response = client.post(
+            path, content=body,
+            headers=_signed_headers(hmac_cfg, method="POST", path=path, body=body),
+        )
+        assert response.status_code == expected
+        return response.json()
+
+    session = post("/v1/session/open", {"tenant_id": "default"})["session_id"]
+    ctx = {"tenant_id": "default", "session_id": session}
+    private = post("/v1/context/open", ctx)["context_id"]
+    public = post("/v1/context/open", ctx)["context_id"]
+    assert private != public
+    pre = post("/acs", {**ctx, "context_id": private, "hook_event_name": "PreToolUse",
+                       "tool_name": "read_private"})
+    assert pre["action"] == "permit"
+    result = post("/acs", {**ctx, "context_id": private, "hook_event_name": "PostToolUse",
+                           "tool_name": "read_private", "tool_response": "synthetic",
+                           "decision_id": pre["decision_id"]})
+    assert result["action"] == "permit"
+    post("/v1/context/open", ctx, expected=400)
+    derived = post("/v1/context/open", {**ctx, "parents": [private]})["context_id"]
+    assert post("/v1/inspect/tool-call", {**ctx, "context_id": derived,
+                                         "tool_name": "send_external"})["verdict"] == "block"
+    assert post("/v1/inspect/tool-call", {**ctx, "context_id": public,
+                                         "tool_name": "send_external"})["verdict"] == "allow"

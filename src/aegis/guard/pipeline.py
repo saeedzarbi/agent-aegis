@@ -56,6 +56,31 @@ class GuardPipeline:
                 raise ValueError("stateful security is not enabled for tenant")
             return self.sessions.flow.open(tenant_id)
 
+    def open_stateful_context(
+        self, tenant_id: str, session_id: str, *, parents: list[str] | None = None
+    ) -> str:
+        """Trusted host only: independent roots before first permit, or derived snapshots."""
+        with self.sessions.lock:
+            if not self.policy.tenant(tenant_id).stateful.enabled:
+                raise ValueError("stateful security is not enabled for tenant")
+            session = self.sessions.flow.get(tenant_id, session_id)
+            if session is None:
+                raise ValueError("no active stateful session")
+            if parents is not None and (
+                not isinstance(parents, list)
+                or len(parents) > 65
+                or any(not isinstance(parent, str) or not parent for parent in parents)
+            ):
+                raise ValueError("parents must be a bounded list of context IDs")
+            context_id = session.create_context(parents or [])
+            self.audit.append(
+                AuditEventType.FLOW_CONTEXT,
+                session_id,
+                tenant_id,
+                {"parents": parents or [], "flow": session.audit_metadata(context_id)},
+            )
+            return context_id
+
     def close_stateful_session(self, tenant_id: str, session_id: str) -> bool:
         """Host must discard context and outstanding permits when closing."""
         with self.sessions.lock:
@@ -163,7 +188,9 @@ class GuardPipeline:
             if flow_session is None:
                 signals.append(flow_block("flow_unknown_session", "No active stateful session"))
             else:
-                signals.extend(flow_session.preflight(flow))
+                signals.extend(flow_session.preflight(flow, request.context_id))
+        elif request.context_id is not None:
+            signals.append(flow_block("flow_unknown_context", "Stateful context required"))
 
         verdict = self._verdict_from_signals(signals)
         sanitized_args = sanitized if verdict in (GuardVerdict.ALLOW, GuardVerdict.REDACT) else None
@@ -178,7 +205,9 @@ class GuardPipeline:
         )
         if stateful and verdict != GuardVerdict.BLOCK:
             assert flow_session is not None and flow is not None
-            flow_session.authorize(request.tool_name, decision.decision_id, flow)
+            flow_session.authorize(
+                request.tool_name, decision.decision_id, flow, request.context_id
+            )
         self.audit.append(
             AuditEventType.TOOL_DECISION,
             request.session_id,
@@ -188,7 +217,11 @@ class GuardPipeline:
                 "verdict": verdict,
                 "decision_id": decision.decision_id,
                 "signals": [s.model_dump() for s in signals],
-                **({"flow": flow_session.audit_metadata()} if stateful and flow_session else {}),
+                **(
+                    {"flow": flow_session.audit_metadata(request.context_id)}
+                    if stateful and flow_session
+                    else {}
+                ),
             },
         )
         return decision
@@ -216,12 +249,16 @@ class GuardPipeline:
         if stateful:
             if flow_session is None:
                 signals.append(flow_block("flow_unknown_session", "No active stateful session"))
-            elif not flow_session.matches_output(request.tool_name, request.decision_id):
+            elif not flow_session.matches_output(
+                request.tool_name, request.decision_id, request.context_id
+            ):
                 signals.append(
                     flow_block("flow_unmatched_output", "No matching tool authorization")
                 )
             else:
                 matched = True
+        elif request.context_id is not None:
+            signals.append(flow_block("flow_unknown_context", "Stateful context required"))
 
         block_from = self._output_block_from(spec)
         verdict = self._verdict_from_signals(signals, block_from=block_from)
@@ -246,7 +283,11 @@ class GuardPipeline:
                 "decision_id": decision.decision_id,
                 "prior_decision_id": request.decision_id,
                 "signals": [s.model_dump() for s in signals],
-                **({"flow": flow_session.audit_metadata()} if stateful and flow_session else {}),
+                **(
+                    {"flow": flow_session.audit_metadata(request.context_id)}
+                    if stateful and flow_session
+                    else {}
+                ),
             },
         )
         if matched and flow_session is not None:

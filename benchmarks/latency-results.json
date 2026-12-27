@@ -1,0 +1,20 @@
+{
+  "python": "3.12.16",
+  "results": {
+    "baseline": {
+      "n": 3000,
+      "median_us": 26.93,
+      "p95_us": 88.16
+    },
+    "session": {
+      "n": 3000,
+      "median_us": 30.63,
+      "p95_us": 79.79
+    },
+    "scoped": {
+      "n": 3000,
+      "median_us": 31.9,
+      "p95_us": 114.19
+    }
+  }
+}

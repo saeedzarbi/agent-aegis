@@ -4,9 +4,9 @@
 
 In-process Python 3.11 guard for tool-calling agents: check user input, tool calls, and tool outputs before they hit your LLM or side-effecting tools. Also ships an optional **HTTP sidecar** for non-Python runtimes and an **OWASP ACS Guardian** endpoint.
 
-You keep the model and the tools. Aegis returns **allow**, **redact**, or **block**. It does not call external APIs on its own. Features: injection heuristics (including **indirect prompt injection** on tool results), YAML policy, tool allowlists, session rate limits, hash-chained JSONL audit, optional Phase 1 **PII/PCI** mask/block (off by default), **MCP middleware**, and **`aegis serve`**.
+You keep the model and the tools. Aegis returns **allow**, **redact**, or **block**. It does not call external APIs on its own. Features: injection heuristics (including **indirect prompt injection** on tool results), YAML policy, tool allowlists, session rate limits, hash-chained JSONL audit, optional Phase 1 **PII/PCI** mask/block (off by default), **MCP middleware**, **`aegis serve`**, and opt-in **stateful information flow control**.
 
-**Release:** [v0.3.0](docs/releases.md).
+**Current development alpha:** [v0.4.0a1](docs/releases.md) — opt-in stateful cross-tool security. Latest tagged release: v0.3.0.
 
 ---
 
@@ -175,6 +175,8 @@ aegis serve --policy policies/demo.yaml --host 127.0.0.1 --port 8787
 | `POST /v1/inspect/input` | `inspect_user_input` |
 | `POST /v1/inspect/tool-call` | `inspect_tool_call` |
 | `POST /v1/inspect/tool-output` | `inspect_tool_output` |
+| `POST /v1/session/open`, `/v1/session/close` | Trusted stateful lifecycle |
+| `POST /v1/context/open` | Trusted isolated or derived context snapshot |
 | `POST /v1/audit/verify` | Hash-chain verification |
 | `POST /acs` | OWASP ACS `PreToolUse` / `PostToolUse` → `permit` / `modify` / `deny` |
 
@@ -189,14 +191,29 @@ ACS_HMAC_SECRET=dev-secret python examples/acs_hook_client.py
 
 ---
 
-## Stateful security (v0.4 development)
+## Stateful security (v0.4.0a1)
 
-The development implementation addresses unsafe compositions of permitted tool calls
-with conservative session-scoped information flow control, explicit trusted tool
-labels, and correlated pre/post tool authorizations. It is opt-in.
-See [security model and integration](docs/stateful-security.md) and
-run `python examples/stateful_demo.py` for the offline baseline comparison.
-Not a released version or a general data-loss-prevention guarantee.
+Individually allowed calls can compose into unauthorized information flow.
+Aegis tracks declared security labels across tool calls, blocks incompatible
+destinations, and binds tool results to the authorizing decision. Optional
+trusted context snapshots preserve isolation and inherit parent labels for
+derived contexts. The conservative session default remains fail-closed.
+
+Legacy policies remain unchanged; enable stateful mode explicitly per tenant.
+See [security model, integration and assumptions](docs/stateful-security.md).
+
+### Evaluation
+
+Offline replay of 2,337 included archived AgentDojo workspace runs (2,646
+considered) interrupted 353/353 originally successful targeted attack traces,
+versus 0/353 under the per-call baseline. It also interrupted 11/29 originally
+successful clean traces. This is **trace interruption**, not a measured
+end-to-end attack prevention rate. Scoped mode was not evaluated on those
+archives because they lack trusted context boundaries. In 7 synthetic cases
+it recovered the single conservative false positive while blocking all three
+unsafe traces. Local pre/post median latency was 26.93 / 30.63 / 31.90 μs
+for baseline / session / scoped respectively, excluding network, tool and LLM
+execution. See [reproducible evaluation and limitations](benchmarks/README.md).
 
 ## Roadmap
 
@@ -204,6 +221,8 @@ Not a released version or a general data-loss-prevention guarantee.
 - [ ] Optional local LLM judge for gray-area calls
 - [ ] OPA/Rego export
 - [x] HTTP sidecar for non-Python runtimes
+- [x] Stateful information flow and trusted context snapshots (alpha)
+- [ ] Closed-loop AgentDojo evaluation and persistent state
 
 ## License
 

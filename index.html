@@ -243,8 +243,8 @@
 <body>
   <main class="page">
     <h1 class="logo">Agent <span>Aegis</span> 🛡️</h1>
-    <p class="tag">Agents act. Data stays. ✨</p>
-    <p class="blurb">An in-process security guard for AI agents: it watches every message and tool call, allows, redacts, or blocks it, and helps keep sensitive data inside your environment—the library itself makes zero external calls.</p>
+    <p class="tag">Stateful security for tool-calling agents</p>
+    <p class="blurb">Agent Aegis v0.4 alpha checks tool requests and results locally. Opt-in stateful policies track information-flow labels across calls, with trusted context isolation and no external API calls by the guard.</p>
 
     <section class="hero-visual" aria-label="User to Aegis to AI to tools">
       <div class="flow">
@@ -317,7 +317,7 @@
       <div class="tile"><span class="e">📋</span><span class="t">Your policy</span><span class="c">YAML rules for tools, domains, and limits you control.</span></div>
       <div class="tile"><span class="e">🎭</span><span class="t">Mask PII</span><span class="c">Optional detection; redact before prompts or tool args move on.</span></div>
       <div class="tile"><span class="e">🔗</span><span class="t">Audit chain</span><span class="c">Hash-linked log of allow / redact / block on your disk.</span></div>
-      <div class="tile"><span class="e">🚫</span><span class="t">Tool limits</span><span class="c">Allowlists and rate caps so agents cannot sprawl.</span></div>
+      <div class="tile"><span class="e">🛡️</span><span class="t">Stateful defense</span><span class="c">Opt-in label-based checks across tool calls.</span></div>
     </div>
 
     <p class="tag" style="font-size:0.9rem;">Real actions need real gates. 🚦</p>
