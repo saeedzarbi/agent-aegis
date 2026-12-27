@@ -1,0 +1,18 @@
+version: 1
+tenants:
+  - tenant_id: default
+    stateful:
+      enabled: true
+      labels: [confidential, untrusted]
+    allowed_tools: [read_private, summarize_local, send_external, store_internal, read_public]
+    tools:
+      - name: read_private
+        flow: {accepts: [confidential, untrusted], produces: [confidential]}
+      - name: read_public
+        flow: {accepts: [], produces: [untrusted]}
+      - name: summarize_local
+        flow: {accepts: [confidential, untrusted], produces: []}
+      - name: store_internal
+        flow: {accepts: [confidential], produces: []}
+      - name: send_external
+        flow: {accepts: [], produces: []}

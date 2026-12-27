@@ -332,3 +332,48 @@ def test_request_body_size_limit_returns_413():
     acs_resp = client.post("/acs", content=oversized, headers=headers)
     assert acs_resp.status_code == 413
     assert acs_resp.json()["detail"] == "request body too large"
+
+
+def test_stateful_http_and_acs(hmac_cfg):
+    policy = Policy.from_yaml(Path(__file__).parents[1] / "policies/stateful.yaml")
+    client = _client(hmac=hmac_cfg, allow_insecure_no_auth=False, policy=policy)
+
+    def post(path, payload):
+        body = json.dumps(payload).encode()
+        response = client.post(
+            path,
+            content=body,
+            headers=_signed_headers(hmac_cfg, method="POST", path=path, body=body),
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    assert client.post("/v1/session/open", json={"tenant_id": "default"}).status_code == 401
+    session = post("/v1/session/open", {"tenant_id": "default"})["session_id"]
+    context = {"tenant_id": "default", "session_id": session}
+    pre = post("/acs", {**context, "hook_event_name": "PreToolUse", "tool_name": "read_private"})
+    assert pre["action"] == "permit"
+    unmatched = post(
+        "/acs", {**context, "hook_event_name": "PostToolUse", "tool_name": "read_private",
+                 "tool_response": "test fixture"},
+    )
+    assert unmatched["action"] == "deny"
+    result = post(
+        "/acs", {**context, "hook_event_name": "PostToolUse", "tool_name": "read_private",
+                 "tool_response": "test fixture", "decision_id": pre["decision_id"]},
+    )
+    assert result["action"] == "permit"
+    denied = post("/acs", {**context, "hook_event_name": "PreToolUse", "tool_name": "send_external"})
+    assert denied["action"] == "deny"
+    assert denied["reason_code"] == "flow_label_denied"
+    assert post("/v1/session/close", context)["closed"]
+    result = post("/v1/inspect/tool-call", {**context, "tool_name": "send_external"})
+    assert result["verdict"] == "block"
+
+
+def test_stateful_sidecar_refuses_insecure_or_fail_open(hmac_cfg):
+    policy = Policy.from_yaml(Path(__file__).parents[1] / "policies/stateful.yaml")
+    with pytest.raises(ValueError, match="fail-closed"):
+        create_app(policy=policy, allow_insecure_no_auth=True)
+    with pytest.raises(ValueError, match="fail-closed"):
+        create_app(policy=policy, hmac=hmac_cfg, failure_posture="proceed")

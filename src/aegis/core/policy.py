@@ -4,7 +4,21 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class FlowPolicy(BaseModel):
+    """Trusted declarations; never supplied by the agent or the tool itself."""
+
+    model_config = ConfigDict(extra="forbid")
+    accepts: set[str]
+    produces: set[str]
+
+
+class StatefulPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = False
+    labels: set[str] = Field(default_factory=set)
 
 
 class ToolPolicy(BaseModel):
@@ -15,6 +29,7 @@ class ToolPolicy(BaseModel):
     allowed_domains: list[str] = Field(default_factory=list)
     max_output_chars: int | None = None
     output_injection_block_level: str | None = None
+    flow: FlowPolicy | None = None
 
 
 class SensitiveDataPolicy(BaseModel):
@@ -32,6 +47,29 @@ class TenantPolicy(BaseModel):
     allowed_tools: list[str] = Field(default_factory=list)
     deny_tools: list[str] = Field(default_factory=list)
     tools: list[ToolPolicy] = Field(default_factory=list)
+    stateful: StatefulPolicy = Field(default_factory=StatefulPolicy)
+
+    @model_validator(mode="after")
+    def validate_flow(self) -> TenantPolicy:
+        if not self.stateful.enabled:
+            if self.stateful.labels or any(tool.flow is not None for tool in self.tools):
+                raise ValueError("flow declarations require stateful.enabled")
+            return self
+        if not self.stateful.labels or any(not label.strip() for label in self.stateful.labels):
+            raise ValueError("stateful policy requires nonempty labels")
+        specs = {tool.name: tool for tool in self.tools}
+        if len(specs) != len(self.tools):
+            raise ValueError("duplicate tool specs in stateful policy")
+        for name in set(self.allowed_tools) - set(self.deny_tools):
+            spec = specs.get(name)
+            if spec is None or spec.flow is None:
+                raise ValueError(f"stateful tool {name!r} requires explicit flow declaration")
+        for spec in self.tools:
+            if spec.flow and not (
+                spec.flow.accepts | spec.flow.produces
+            ) <= self.stateful.labels:
+                raise ValueError(f"unknown flow label in {spec.name!r}")
+        return self
 
 
 class Policy(BaseModel):
@@ -43,6 +81,12 @@ class Policy(BaseModel):
     output_injection_block_level: str | None = None
     sensitive_data: SensitiveDataPolicy = Field(default_factory=SensitiveDataPolicy)
     tenants: list[TenantPolicy] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_tenants(self) -> Policy:
+        if len({tenant.tenant_id for tenant in self.tenants}) != len(self.tenants):
+            raise ValueError("duplicate tenant IDs")
+        return self
 
     def tenant(self, tenant_id: str) -> TenantPolicy:
         for t in self.tenants:

@@ -41,6 +41,14 @@ Aegis runs **before** you hand data to an external model or execute a tool. It d
 | **Malicious or mistaken policy** | Overly permissive YAML checked into prod | Policy is code—review in PRs, test with `pytest` / CLI; Aegis does not validate business intent |
 | **Audit tampering** | Attacker edits log to hide tool abuse | Hash chain on append; does not encrypt or ship logs off-host by itself |
 
+## v0.4 development: cross-tool information flow
+
+An opt-in session-level monitor handles unsafe compositions of individually
+authorized tools, under a trusted host and correctly configured label
+contracts. It is not a complete provenance engine. See
+[stateful security](stateful-security.md) for the exact guarantee, lifecycle
+requirements and residual risks.
+
 ## Explicit non-goals
 
 Agent Aegis is **not**:

@@ -1,5 +1,13 @@
 # Releases
 
+## In development (v0.4 stateful security)
+
+- Opt-in session-level information flow control with explicit tool label contracts.
+- Fail-closed session lifecycle, one in-flight authorization per session, correlated results.
+- Authenticated sidecar lifecycle and ACS integration; audit provenance metadata.
+- Synthetic baseline comparison and regression tests.
+- See [stateful security](stateful-security.md) for security assumptions and limitations.
+
 ## Unreleased (hardening)
 
 ### Breaking

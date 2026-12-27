@@ -5,6 +5,7 @@ from typing import Any
 
 from aegis.audit.chain import AuditChain
 from aegis.core.context import SessionContext
+from aegis.core.flow import flow_block
 from aegis.core.models import (
     AuditEventType,
     GuardDecision,
@@ -48,8 +49,30 @@ class GuardPipeline:
         self.sessions = session_context or SessionContext()
         self._block_from = _LEVEL_ORDER[ThreatLevel(policy.injection_block_level)]
 
+    def open_stateful_session(self, tenant_id: str) -> str:
+        """Trusted host only. Bind returned ID to one fresh agent context."""
+        with self.sessions.lock:
+            if not self.policy.tenant(tenant_id).stateful.enabled:
+                raise ValueError("stateful security is not enabled for tenant")
+            return self.sessions.flow.open(tenant_id)
+
+    def close_stateful_session(self, tenant_id: str, session_id: str) -> bool:
+        """Host must discard context and outstanding permits when closing."""
+        with self.sessions.lock:
+            closed = self.sessions.flow.close(tenant_id, session_id)
+            if closed:
+                self.sessions.clear_session(tenant_id, session_id)
+            return closed
+
     def inspect_user_input(self, session_id: str, tenant_id: str, text: str) -> GuardDecision:
+        with self.sessions.lock:
+            return self._inspect_user_input(session_id, tenant_id, text)
+
+    def _inspect_user_input(self, session_id: str, tenant_id: str, text: str) -> GuardDecision:
         signals = scan_user_text(text)
+        if self.policy.tenant(tenant_id).stateful.enabled:
+            if self.sessions.flow.get(tenant_id, session_id) is None:
+                signals.append(flow_block("flow_unknown_session", "No active stateful session"))
         sanitized_user_text: str | None = None
         signals, sanitized_user_text = self._apply_sensitive_user_input(text, signals)
         verdict = self._verdict_from_signals(signals)
@@ -59,7 +82,8 @@ class GuardPipeline:
             sanitized_user_text=sanitized_user_text,
         )
         # Remember last user text so later tool-calls can fall back when hosts omit it.
-        self.sessions.set_last_user_text(tenant_id, session_id, text)
+        if not self.policy.tenant(tenant_id).stateful.enabled or verdict != GuardVerdict.BLOCK:
+            self.sessions.set_last_user_text(tenant_id, session_id, text)
         self.audit.append(
             AuditEventType.USER_INPUT,
             session_id,
@@ -73,6 +97,10 @@ class GuardPipeline:
         return decision
 
     def inspect_tool_call(self, request: ToolCallRequest) -> GuardDecision:
+        with self.sessions.lock:
+            return self._inspect_tool_call(request)
+
+    def _inspect_tool_call(self, request: ToolCallRequest) -> GuardDecision:
         signals: list[ThreatSignal] = []
         user_text = request.user_message or self.sessions.last_user_text(
             request.tenant_id, request.session_id
@@ -86,7 +114,11 @@ class GuardPipeline:
             signals.append(
                 ThreatSignal(
                     rule_id="tool_not_allowed",
-                    level=ThreatLevel.HIGH,
+                    level=(
+                        ThreatLevel.CRITICAL
+                        if self.policy.tenant(request.tenant_id).stateful.enabled
+                        else ThreatLevel.HIGH
+                    ),
                     message=f"Tool `{request.tool_name}` is not allowed for tenant",
                 )
             )
@@ -124,6 +156,15 @@ class GuardPipeline:
             url = str(sanitized.get("url", ""))
             signals.extend(check_tool_url(url, allowed_domains=[]))
 
+        stateful = self.policy.tenant(request.tenant_id).stateful.enabled
+        flow_session = self.sessions.flow.get(request.tenant_id, request.session_id)
+        flow = spec.flow if spec else None
+        if stateful:
+            if flow_session is None:
+                signals.append(flow_block("flow_unknown_session", "No active stateful session"))
+            else:
+                signals.extend(flow_session.preflight(flow))
+
         verdict = self._verdict_from_signals(signals)
         sanitized_args = sanitized if verdict in (GuardVerdict.ALLOW, GuardVerdict.REDACT) else None
 
@@ -135,6 +176,9 @@ class GuardPipeline:
             signals=signals,
             sanitized_arguments=sanitized_args,
         )
+        if stateful and verdict != GuardVerdict.BLOCK:
+            assert flow_session is not None and flow is not None
+            flow_session.authorize(request.tool_name, decision.decision_id, flow)
         self.audit.append(
             AuditEventType.TOOL_DECISION,
             request.session_id,
@@ -144,12 +188,17 @@ class GuardPipeline:
                 "verdict": verdict,
                 "decision_id": decision.decision_id,
                 "signals": [s.model_dump() for s in signals],
+                **({"flow": flow_session.audit_metadata()} if stateful and flow_session else {}),
             },
         )
         return decision
 
     def inspect_tool_output(self, request: ToolOutputRequest) -> GuardDecision:
         """Inspect tool results for indirect injection and sensitive data before LLM egress."""
+        with self.sessions.lock:
+            return self._inspect_tool_output(request)
+
+    def _inspect_tool_output(self, request: ToolOutputRequest) -> GuardDecision:
         signals: list[ThreatSignal] = list(scan_tool_output(request.output))
         sanitized: Any = request.output
         spec = self.policy.tool_spec(request.tenant_id, request.tool_name)
@@ -160,6 +209,19 @@ class GuardPipeline:
             )
 
         signals, sanitized = self._apply_sensitive_tool_output(sanitized, signals)
+
+        stateful = self.policy.tenant(request.tenant_id).stateful.enabled
+        flow_session = self.sessions.flow.get(request.tenant_id, request.session_id)
+        matched = False
+        if stateful:
+            if flow_session is None:
+                signals.append(flow_block("flow_unknown_session", "No active stateful session"))
+            elif not flow_session.matches_output(request.tool_name, request.decision_id):
+                signals.append(
+                    flow_block("flow_unmatched_output", "No matching tool authorization")
+                )
+            else:
+                matched = True
 
         block_from = self._output_block_from(spec)
         verdict = self._verdict_from_signals(signals, block_from=block_from)
@@ -184,8 +246,11 @@ class GuardPipeline:
                 "decision_id": decision.decision_id,
                 "prior_decision_id": request.decision_id,
                 "signals": [s.model_dump() for s in signals],
+                **({"flow": flow_session.audit_metadata()} if stateful and flow_session else {}),
             },
         )
+        if matched and flow_session is not None:
+            flow_session.pending = None
         return decision
 
     def _output_block_from(self, spec) -> int:

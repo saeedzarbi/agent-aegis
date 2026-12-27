@@ -71,6 +71,9 @@ def create_app(
         allow_insecure_no_auth=allow_insecure_no_auth,
         max_body_bytes=max_body_bytes,
     )
+    if any(tenant.stateful.enabled for tenant in state.pipeline.policy.tenants):
+        if not state.hmac_required or state.failure_posture != "deny":
+            raise ValueError("stateful security requires authenticated, fail-closed sidecar")
     if state.hmac is None and not allow_insecure_no_auth:
         logger.warning(
             "HMAC secret not configured; requests will be rejected unless "
@@ -138,6 +141,31 @@ def create_app(
         decision = state.pipeline.inspect_tool_output(req)
         return _signed_json(request, state, _decision_payload(decision, kind="tool_output"))
 
+    async def stateful_session(request: Request) -> Response:
+        body, err = await _read_and_authenticate(request, state)
+        if err is not None:
+            return err
+        assert body is not None
+        try:
+            payload = json.loads(body)
+            if not isinstance(payload, dict):
+                raise ValueError("body must be an object")
+            tenant_id = payload.get("tenant_id")
+            if not isinstance(tenant_id, str) or not tenant_id:
+                raise ValueError("tenant_id is required")
+            if request.url.path.endswith("/open"):
+                session_id = state.pipeline.open_stateful_session(tenant_id)
+                return _signed_json(request, state, {"session_id": session_id})
+            session_id = payload.get("session_id")
+            if not isinstance(session_id, str) or not session_id:
+                raise ValueError("session_id is required")
+            closed = state.pipeline.close_stateful_session(tenant_id, session_id)
+            return _signed_json(request, state, {"closed": closed})
+        except (ValueError, TypeError):
+            return _error_json(request, state, "invalid stateful session request", status=400)
+        except RuntimeError:
+            return _error_json(request, state, "stateful session capacity reached", status=503)
+
     async def audit_verify(request: Request) -> Response:
         _body, err = await _read_and_authenticate(request, state)
         if err is not None:
@@ -188,6 +216,8 @@ def create_app(
         Route("/v1/inspect/input", inspect_input, methods=["POST"]),
         Route("/v1/inspect/tool-call", inspect_tool_call, methods=["POST"]),
         Route("/v1/inspect/tool-output", inspect_tool_output, methods=["POST"]),
+        Route("/v1/session/open", stateful_session, methods=["POST"]),
+        Route("/v1/session/close", stateful_session, methods=["POST"]),
         Route("/v1/audit/verify", audit_verify, methods=["POST"]),
         Route("/acs", acs_guardian, methods=["POST"]),
     ]

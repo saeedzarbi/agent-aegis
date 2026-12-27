@@ -189,6 +189,15 @@ ACS_HMAC_SECRET=dev-secret python examples/acs_hook_client.py
 
 ---
 
+## Stateful security (v0.4 development)
+
+The development implementation addresses unsafe compositions of permitted tool calls
+with conservative session-scoped information flow control, explicit trusted tool
+labels, and correlated pre/post tool authorizations. It is opt-in.
+See [security model and integration](docs/stateful-security.md) and
+run `python examples/stateful_demo.py` for the offline baseline comparison.
+Not a released version or a general data-loss-prevention guarantee.
+
 ## Roadmap
 
 - [x] MCP middleware / tool-schema adapter
